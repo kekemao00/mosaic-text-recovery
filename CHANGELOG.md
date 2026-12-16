@@ -1,5 +1,14 @@
 # 版本记录
 
+## [1.1.0](https://github.com/kekemao00/mosaic-text-recovery/releases/tag/v1.1.0) · 2026-12-16
+
+- 新增[浏览器工作台](https://kekemao00.github.io/mosaic-text-recovery/)和内容相同的单文件离线版，支持选图、粘贴、逐区调整、独立搜词、整句复核、重复词检验和 JSON 导出。
+- 新增 Windows、Linux 和 macOS 共用的 FreeType 引擎。随包提供 Noto Sans SC，也可指定本机字体。网页版和通用命令行运行相同的 WebAssembly 模块。
+- 保留 macOS 原生 CoreText 后端，提取共享排版和检索核心。修正 Windows 文件锁、子进程管道、临时文件替换、中文路径及换行校验。
+- 增加跨平台回归、浏览器离线检查和两套网格实现的取样一致性测试。更新构建、许可及隐私说明。
+
+从 1.0 升级后原报告仍可阅读。引擎与代码指纹改变，首次续跑将重算。跨引擎复用原区域时，按[使用指南](references/workflow.md)重新核对字体。原生版与通用版的分数和排序可能不同。
+
 ## [1.0.0](https://github.com/kekemao00/mosaic-text-recovery/releases/tag/v1.0.0) · 2026-12-16
 
 首个公开稳定版，提供 macOS 命令行和 Codex 技能。

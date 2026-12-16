@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-@@HASH@@' 'wasm-unsafe-eval'; worker-src blob:; style-src 'unsafe-inline'; img-src blob: data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>马赛克文字复核 · 本地工作台</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%23046357' d='M1 1h13v13H1zM1 18h13v13H1zM18 18h13v13H18z'/%3E%3Cpath fill='%23c47726' d='M18 1h9v9h-9z'/%3E%3C/svg%3E">
+<style>@@STYLE@@</style>
+</head>
+<body>
+<header>
+  <div class="wrap bar">
+    <div class="brand">
+      <svg viewBox="0 0 32 32" width="27" height="27" aria-hidden="true"><path fill="#046357" d="M1 1h13v13H1zM1 18h13v13H1zM18 18h13v13H18z"/><path fill="#c47726" d="M18 1h9v9h-9z"/></svg>
+      马赛克文字复核 <small>v@@VERSION@@</small>
+    </div>
+    <nav aria-label="项目导航">
+      <button class="text" id="help">使用说明</button>
+      <a class="external" href="https://github.com/kekemao00/mosaic-text-recovery" target="_blank" rel="noreferrer">GitHub ↗</a>
+    </nav>
+  </div>
+</header>
+<main class="wrap">
+  <div class="headline">
+    <div>
+      <h1>哪种读法更符合原图？</h1>
+      <p>将每句候选重新打码，逐块比较灰度差异。排名仅供复核，无法确认原话。</p>
+    </div>
+    <div class="privacy"><svg width="17" height="17" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 8V6a6 6 0 0 1 12 0v2h1v11H3V8z" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 12v3" stroke="currentColor" stroke-width="2"/></svg>仅在本机计算</div>
+  </div>
+  <noscript>请在支持 JavaScript 的浏览器中打开。系统文件预览可能无法运行。</noscript>
+  <div class="desk">
+    <section class="source">
+      <div class="row title">
+        <h2><span>01</span>选择原图</h2>
+        <button class="text" id="demo">载入示例</button>
+        <button class="text" id="clear">清空</button>
+      </div>
+      <input type="file" accept="image/png,image/jpeg,image/webp,image/bmp" id="picture" hidden>
+      <div id="drop">
+        <div class="preview" id="preview">
+          <canvas id="image" aria-label="原图预览，绿色边框标出当前选区" hidden></canvas>
+          <div id="mark" hidden></div>
+          <p id="empty">在此拖入或粘贴原始截图</p>
+          <span id="sample" hidden>合成示例</span>
+        </div>
+        <div class="row choose">
+          <button id="pick"><span aria-hidden="true">＋</span> 选择图片</button>
+          <small id="filename">建议使用未缩放的 PNG</small>
+        </div>
+      </div>
+      <div class="row region">
+        <label for="regions">当前区域</label>
+        <select id="regions" disabled><option>尚未选图</option></select>
+      </div>
+      <details id="adjust">
+        <summary>手动调整网格</summary>
+        <p>使用原图像素坐标，右侧和下侧边界不计入范围。宽、高应当是块宽的整数倍。</p>
+        <div class="fields" id="coords">
+          <label>左<input type="number" id="left" min="0" inputmode="numeric"></label>
+          <label>上<input type="number" id="top" min="0" inputmode="numeric"></label>
+          <label>右<input type="number" id="right" min="1" inputmode="numeric"></label>
+          <label>下<input type="number" id="bottom" min="1" inputmode="numeric"></label>
+          <label>块宽<input type="number" id="block" min="3" max="32" inputmode="numeric"></label>
+        </div>
+        <div class="row">
+          <button id="apply">应用网格</button>
+          <button id="detect" class="text">恢复自动定位</button>
+        </div>
+      </details>
+    </section>
+    <section class="options">
+      <div class="row title">
+        <h2><span>02</span><label for="candidates">填写候选</label></h2>
+        <small id="count">每行一句</small>
+      </div>
+      <textarea id="candidates" rows="5" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="每行输入一句可能的读法。&#10;暂时没有候选时，可以先独立搜词。"></textarea>
+      <div class="row word">
+        <label for="word">检验词</label>
+        <input id="word" maxlength="4" placeholder="可选，填入首句中的 1–4 个汉字" autocomplete="off" spellcheck="false">
+      </div>
+      <details id="advanced">
+        <summary>字体与排版</summary>
+        <p>默认使用随包的 Noto Sans SC。字体或字号不一致，可能改变候选排名。</p>
+        <div class="row font">
+          <input type="file" accept=".ttf,.otf,.ttc" id="font" hidden>
+          <button id="fontPick">选本机字体</button>
+          <small id="fontName">Noto Sans SC</small>
+          <button class="text" id="fontReset" hidden>恢复</button>
+        </div>
+        <div class="fields">
+          <label>字面序号<input type="number" id="face" min="0" max="65535" value="0" inputmode="numeric" disabled></label>
+          <label>字号 px<input type="number" id="size" min="8" max="48" step="any" placeholder="自动" inputmode="decimal"></label>
+          <label>盲搜字数<input type="number" id="length" min="1" max="48" placeholder="自动" inputmode="numeric"></label>
+        </div>
+      </details>
+      <div class="row actions">
+        <button id="verify" class="primary" disabled>复核候选 <span aria-hidden="true">→</span></button>
+        <button id="search" disabled>独立搜词</button>
+      </div>
+    </section>
+  </div>
+  <div class="row progress">
+    <div id="status" role="status" aria-live="polite">正在载入本地工作台…</div>
+    <button id="cancel" hidden>停止计算</button>
+  </div>
+  <section id="result" aria-label="复核结果" tabindex="-1" hidden>
+    <div class="row title">
+      <h2><span>03</span><span id="resultName">复核结果</span></h2>
+      <button id="download" class="text">导出 JSON ↓</button>
+    </div>
+    <div id="report"></div>
+  </section>
+  <section class="guide">
+    <h2>如何读结果</h2>
+    <div class="notes">
+      <article><h3>先确认网格</h3><p>选框应覆盖一行规则色块。纯色遮挡、模糊或缩放后的图片通常无法判断。</p></article>
+      <article><h3>每次只改一处</h3><p>给同一位置准备不同读法。没有可靠假设时，可以先搜词找线索。</p></article>
+      <article><h3>观察排名变化</h3><p>误差越小，模拟色块越接近原图。轻微移动就会反转的候选应保留多种可能。</p></article>
+    </div>
+  </section>
+</main>
+<footer class="wrap">
+  <small>仅处理有权分析的材料。请妥善保存导出的文字和色块数据。</small>
+  <nav>
+    <a href="https://github.com/kekemao00/mosaic-text-recovery/releases/tag/v@@VERSION@@" target="_blank" rel="noreferrer">离线版与批处理 ↗</a>
+    <button class="text" id="license">开源许可</button>
+  </nav>
+</footer>
+<dialog id="info">
+  <div class="row title"><h2 id="dialogTitle">使用说明</h2><button class="text" id="close">关闭 ×</button></div>
+  <div id="instructions">
+    <h3>1　用未缩放的截图</h3>
+    <p>选择本机图片，或拖放、粘贴截图。多个选区时逐行切换。未找到网格时，按原图坐标手动填写边界和 3–32 像素的块宽。应用网格只会调整当前行。恢复自动定位会撤销所有手动调整。</p>
+    <h3>2　提出几种读法</h3>
+    <p>独立搜词只使用图像和本地词典。候选复核只比较输入的句子，每行一句，最多 100 句，每句不超过 96 个字符。保留英文、空格和标点，暂不支持表情。</p>
+    <p>检验词须出现在第一句中。程序会在该句固定上下文中逐一替换等长词，分开显示各位置和联合排名。</p>
+    <h3>3　检查差异和分歧</h3>
+    <p>点选排名表的不同句子，对照同一版式下的模拟与差异。即使一条候选领先，原话也可能不在备选范围内。示例的合成原文为“今天有风明天有风”。</p>
+    <h3>数据留在本机</h3>
+    <p>此页包含字体、词典和计算模块。载入后可断网使用，图片及候选不上传。换图保留自选字体，清空或载入示例会恢复默认字体。请避免在共享设备保存结果。</p>
+  </div>
+  <pre id="legal" hidden>@@NOTICES@@</pre>
+</dialog>
+<script id="worker" type="text/plain">@@WORKER@@</script>
+<script id="demoData" type="application/json">@@DEMO@@</script>
+<script id="wasmData" type="application/octet-stream">@@WASM@@</script>
+<script id="fontData" type="application/octet-stream">@@FONT@@</script>
+<script id="dictionaryData" type="application/octet-stream">@@DICT@@</script>
+<script>@@APP@@</script>
+</body>
+</html>

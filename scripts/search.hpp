@@ -10,8 +10,8 @@ struct Lexicon {
     vector<char16_t> chars;
     array<int, 65536> ids{};
     string loaded;
-    void load(const char *path, Atlas &atlas, NSString *font) {
-        string key = string(path) + "|" + [font UTF8String];
+    void load(const char *path, Atlas &atlas, const string &font) {
+        string key = string(path) + "|" + font;
         if (key == loaded)
             return;
         loaded.clear();
@@ -29,15 +29,10 @@ struct Lexicon {
             string word = line.substr(0, pos);
             if (word.empty() || word.size() > 12)
                 continue;
-            @autoreleasepool {
-                NSString *s = [NSString stringWithUTF8String:word.c_str()];
-                if (!s)
-                    throw invalid_argument("词典需要 UTF-8 编码");
-                Text t = str(s);
-                if (t.size() <= 4 && !t.empty() && all_of(t.begin(), t.end(), han)) {
-                    int freq = pos == string::npos ? 1 : int(clamp(atof(line.c_str() + pos), 1., 1e9));
-                    counts[t] = max(freq, counts[t]);
-                }
+            Text t = str(word);
+            if (t.size() <= 4 && !t.empty() && all_of(t.begin(), t.end(), han)) {
+                double freq = pos == string::npos ? 1 : atof(line.c_str() + pos);
+                counts[t] = max(isfinite(freq) ? int(clamp(freq, 1., 1e9)) : 1, counts[t]);
             }
         }
         if (counts.empty())
@@ -155,17 +150,19 @@ struct Replacement {
     }
 };
 
-static Dict substitution(const Grid &g, Layout l, Dict request) {
-    Text text = str(request[@"text"]), word = str(request[@"word"]);
+static Dict substitution(const Grid &g, Layout l, const Dict &request) {
+    Text text = str(request.at("text").get<string>()), word = str(request.at("word").get<string>());
+    if (word.empty() || word.size() > 4)
+        throw invalid_argument("替换词需为一至四个汉字");
     auto &a = atlas(g, l.size);
     Vec pos;
     auto ref = simulate(g, l, text, a, &pos).pred;
     int len = int(word.size());
     vector<Replacement> spans;
-    List starts = [NSMutableArray array];
+    vector<int> starts;
     set<int> active;
     for (size_t i = 0; (i = text.find(word, i)) != Text::npos; i += len) {
-        [starts addObject:@(i + 1)];
+        starts.push_back(int(i + 1));
         spans.emplace_back(g, l, a, pos, int(i), len, ref, text);
         active.insert(spans.back().indices.begin(), spans.back().indices.end());
     }
@@ -213,41 +210,28 @@ static Dict substitution(const Grid &g, Layout l, Dict request) {
             scores.back()[j] = error(active);
         }
     }
-    List results = [NSMutableArray array];
+    Dict results = Dict::array();
     for (auto &row : scores) {
         vector<int> ids(total);
         iota(ids.begin(), ids.end(), 0);
         int take = min<int>(int(total), 5);
         partial_sort(ids.begin(), ids.begin() + take, ids.end(),
                      [&](int x, int y) { return row[x] != row[y] ? row[x] < row[y] : x < y; });
-        List top = [NSMutableArray array];
+        Dict top = Dict::array();
         for (int i = 0; i < take; i++) {
             int j = ids[i];
             auto &w = j == int(dict.size()) ? extra : dict[j];
-            [top addObject:@{@"word" : ns(w.text), @"sse" : @(rnd(row[j]))}];
+            top.push_back({{"word", ns(w.text)}, {"sse", rnd(row[j])}});
         }
         int rank =
             1 + int(count_if(row.begin(), row.end(), [&](double v) { return v < row[target] - 1e-6; }));
         int ties = int(
             count_if(row.begin(), row.end(), [&](double v) { return abs(v - row[target]) <= 1e-6; }));
-        [results addObject:@{
-            @"rank" : @(rank),
-            @"tied" : @(ties),
-            @"sse" : @(rnd(row[target])),
-            @"top" : top
-        }];
+        results.push_back({{"rank", rank}, {"tied", ties}, {"sse", rnd(row[target])}, {"top", std::move(top)}});
     }
-    return @{
-        @"text" : ns(text),
-        @"word" : ns(word),
-        @"starts" : starts,
-        @"results" : results,
-        @"bias" : @(rnd(bias)),
-        @"layout" : l.json(),
-        @"tested" : @(total),
-        @"added" : @(target == dict.size()),
-        @"controls" : @(diffs.size())
-    };
+    return {{"text", ns(text)}, {"word", ns(word)}, {"starts", starts}, {"results", std::move(results)},
+            {"bias", rnd(bias)}, {"layout", l.json()}, {"tested", total}, {"added", target == dict.size()},
+            {"controls", diffs.size()}};
 }
 
 struct Proposal {
@@ -289,11 +273,11 @@ static vector<Proposal> calibrate(const Grid &g) {
         for (auto &val : avg.integral)
             val = (val + take / 2) / take;
         double dx = min(6., ceil(g.b * .6));
-        Vec xs = rangeOf(g, @"x", max(0., round(g.x0) - dx), round(g.x0) + dx, 1.);
+        Vec xs = rangeOf(g, "x", max(0., round(g.x0) - dx), round(g.x0) + dx, 1.);
         double center = round(g.center + .36 * size);
-        Vec bs = rangeOf(g, @"baseline", center - 3, center + 3, 1.);
-        Vec steps = rangeOf(g, @"step", size * .955, size * 1.065, .015 * size);
-        if (!g.opt[@"step"]) {
+        Vec bs = rangeOf(g, "baseline", center - 3, center + 3, 1.);
+        Vec steps = rangeOf(g, "step", size * .955, size * 1.065, .015 * size);
+        if (!g.opt.contains("step")) {
             steps.push_back(size);
             steps.push_back(size + .5);
             sort(steps.begin(), steps.end());
@@ -310,12 +294,12 @@ static vector<Proposal> calibrate(const Grid &g) {
                     // 裁掉的末尾不能提供“免费”的额外字位。
                     if (x + (n - 1) * sp >= g.end() - min(.15 * size, 1.5))
                         continue;
-                    if (g.opt[@"length"] && n != int(g.at(@"length", 0)))
+                    if (g.opt.contains("length") && n != int(g.at("length", 0)))
                         continue;
                     if (n > 48 || abs(x + n * sp - g.end()) > size * 1.03 + g.b * .45)
                         continue;
                     for (double base : bs) {
-                        Layout l{size, x, sp, ir(base), g.at(@"space", size * .3)};
+                        Layout l{size, x, sp, ir(base), g.at("space", size * .3)};
                         fill(pred.begin(), pred.end(), 0.);
                         for (int i = 0; i < n; i++)
                             addGlyph(g, l, avg, l.origin(l.pos(i)), pred);
@@ -458,23 +442,19 @@ static void prune(vector<State> &items, int limit) {
     items = std::move(best);
 }
 
-static NSArray *tokenList(const vector<Token> &tokens, int n) {
-    List rows = [NSMutableArray array];
+static Dict tokenList(const vector<Token> &tokens, int n) {
+    Dict rows = Dict::array();
     for (int k = 0; k < n; k++) {
         auto &t = tokens[k];
-        [rows addObject:@{
-            @"text" : ns(t.w->text),
-            @"pixel_cost" : @(rnd(t.pixel)),
-            @"freq" : @(t.w->freq),
-            @"combined_cost" : @(rnd(t.weighted))
-        }];
+        rows.push_back({{"text", ns(t.w->text)}, {"pixel_cost", rnd(t.pixel)},
+                        {"freq", t.w->freq}, {"combined_cost", rnd(t.weighted)}});
     }
     return rows;
 }
 
 static Dict search(Grid g) {
     auto proposals = calibrate(g);
-    if (!g.opt[@"smooth"]) {
+    if (!g.opt.contains("smooth")) {
         Grid other = g;
         other.smooth = false;
         auto alt = calibrate(other);
@@ -485,13 +465,13 @@ static Dict search(Grid g) {
         }
     }
     if (proposals.empty())
-        return @{@"reason" : @"版式不匹配或超过 48 个全角字，请分段或指定参数"};
+        return {{"reason", "版式不匹配或超过 48 个全角字，请分段或指定参数"}};
     auto p = proposals[0];
     auto l = p.l;
-    double prior = g.at(@"prior", 1.8);
-    int top = int(g.at(@"top", 5));
+    double prior = g.at("prior", 1.8);
+    int top = int(g.at("top", 5));
     auto &a = atlas(g, l.size);
-    List windows = [NSMutableArray array];
+    Dict windows = Dict::array();
     vector<unique_ptr<Slot>> slots(p.n);
     vector<vector<Token>> choices(p.n);
     for (int i = 0; i < p.n; i++) {
@@ -516,12 +496,8 @@ static Dict search(Grid g) {
             for (int j = 0; j < keep; j++)
                 if (seen.insert(ranked[j].w->text).second)
                     choices[i].push_back(ranked[j]);
-            [windows addObject:@{
-                @"at" : @(i + 1),
-                @"length" : @(len),
-                @"raw" : raw,
-                @"ranked" : weighted
-            }];
+            windows.push_back({{"at", i + 1}, {"length", len}, {"raw", std::move(raw)},
+                               {"ranked", std::move(weighted)}});
         }
         slots[i].reset();
     }
@@ -549,26 +525,19 @@ static Dict search(Grid g) {
             }
     }
     prune(beams.back(), top);
-    List phrases = [NSMutableArray array], layouts = [NSMutableArray array];
+    Dict phrases = Dict::array(), layouts = Dict::array();
     for (auto &state : beams.back()) {
-        auto r = simulate(g, l, state.text, a);
-        NSMutableDictionary *row = [r.json(g) mutableCopy];
-        row[@"text"] = ns(state.text);
-        row[@"prior_cost"] = @(rnd(state.prior));
-        row[@"combined_cost"] = @(rnd(state.score));
-        [phrases addObject:row];
+        auto row = simulate(g, l, state.text, a).json(g);
+        row["text"] = ns(state.text);
+        row["prior_cost"] = rnd(state.prior);
+        row["combined_cost"] = rnd(state.score);
+        phrases.push_back(std::move(row));
     }
     for (int j = 0; j < min<int>(5, proposals.size()); j++) {
         auto &q = proposals[j];
-        [layouts addObject:@{@"layout" : q.l.json(), @"length" : @(q.n), @"cost" : @(rnd(q.score))}];
+        layouts.push_back({{"layout", q.l.json()}, {"length", q.n}, {"cost", rnd(q.score)}});
     }
-    return @{
-        @"layout" : l.json(),
-        @"smooth" : @(g.smooth),
-        @"length" : @(p.n),
-        @"alternatives" : layouts,
-        @"prior" : @(prior),
-        @"phrases" : phrases,
-        @"windows" : windows
-    };
+    return {{"layout", l.json()}, {"smooth", g.smooth}, {"length", p.n},
+            {"alternatives", std::move(layouts)}, {"prior", prior}, {"phrases", std::move(phrases)},
+            {"windows", std::move(windows)}};
 }

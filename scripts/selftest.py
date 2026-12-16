@@ -125,7 +125,7 @@ def invoke(root, out, *extra, expected=0):
         [sys.executable, str(ENTRY), str(root), "-o", str(out), *extra],
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
-        text=True,
+        encoding="utf-8",
         timeout=480,
         check=False,
     )
@@ -134,14 +134,16 @@ def invoke(root, out, *extra, expected=0):
     return {item["source"]: item for item in map(json.loads, summary)}
 
 
-def test(folder, face):
+def test(folder, face, engine, font_path=None):
     root = folder / "输入"
     root.mkdir()
     cfg, truth = sample(root, face)
     conf = folder / "候选.json"
     conf.write_text(json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8")
     out = folder / "结果"
-    args = ["--config", str(conf), "--jobs", "2"]
+    args = ["--config", str(conf), "--jobs", "2", "--engine", engine]
+    if font_path:
+        args.extend(["--font-file", str(font_path), "--font-index", str(face[1])])
     summary = invoke(root, out, *args)
     check(len(summary) == len(truth) + 4 and truth.keys() <= summary.keys(), "合成输入数量不符")
     metrics = {
@@ -215,42 +217,59 @@ def test(folder, face):
     stale = invoke(tiny, folder / "旧配置", *modes, "--config", str(plan), expected=1)
     check("图片内容已变化" in stale["甲/同名.png"]["error"], "错误地复用了旧区域")
     result = {
+        "引擎": data["runtime"]["engine"],
         "样本来源": "随包合成明文" if face is None else "本机字体绘制",
         "指标": metrics,
         "样本": cases,
         "批处理检查": "续跑、失败隔离、同名、输入变化与模板保护通过",
     }
     (folder / "验收.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+    print("引擎", result["引擎"])
     print(json.dumps(metrics, ensure_ascii=False, indent=2))
+    if engine == "portable" and not font_path:
+        check(metrics["领先中错误"] == 0, "通用引擎在固定样本中出现错误领先")
     check(
-        metrics["块宽与双轴相位一致"] >= 10
-        and metrics["四选一首位命中"] >= 9
-        and metrics["无网格误检"] == 0,
+        metrics["块宽与双轴相位一致"] >= 10 and metrics["四选一首位命中"] >= 9 and metrics["无网格误检"] == 0,
         "当前环境未通过合成回归门槛，请查看验收.json",
     )
     return result
 
 
 if __name__ == "__main__":
+    if not sys.stdout.isatty():
+        sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     parser = argparse.ArgumentParser(description="使用本地合成图片运行独立验收。")
     parser.add_argument("--out", type=Path, help="未使用的目录，指定后保留样本与结果")
+    parser.add_argument("--engine", choices=("auto", "portable", "coretext"), default="auto")
     inputs = parser.add_mutually_exclusive_group()
-    inputs.add_argument("--font", type=Path, help="苹方简体字体文件")
+    inputs.add_argument("--font", type=Path, help="本地绘制字体，通用引擎将使用相同字体")
     inputs.add_argument("--fixtures", action="store_true", help="使用随包合成明文重新生成测试图")
     parser.add_argument("--index", type=int, default=0, help="字体集合内的字面序号")
     args = parser.parse_args()
     os.umask(0o077)
     face = None
-    if not args.fixtures:
+    font_path = None
+    if args.engine == "auto":
+        from recover import select_engine
+
+        config = argparse.Namespace(engine="auto", mode="search", font_file=None, font_index=0)
+        select_engine(config)
+        args.engine = config.engine
+    if args.engine == "portable" and not args.fixtures:
+        font_path = args.font
+        face = (str(font_path or ENTRY.parents[1] / "assets" / "NotoSansSC-Regular.otf"), args.index)
+        if args.index and not font_path:
+            parser.error("自定义字面序号时需提供 --font")
+    elif not args.fixtures:
         face = (str(args.font), args.index) if args.font else findfont()
         if face is None:
             print("Pillow 未找到苹方文件，改用随包的合成明文。文字比对仍需要 CoreText 能使用苹方。")
     print("样本来源", "随包合成明文" if face is None else "本机字体绘制", flush=True)
     if args.out:
         args.out.mkdir(parents=True, exist_ok=False)
-        test(args.out, face)
+        test(args.out, face, args.engine, font_path)
         print("验收输出", args.out.resolve())
     else:
         with tempfile.TemporaryDirectory(prefix="mosaic-selftest-") as temp:
-            test(Path(temp), face)
+            test(Path(temp), face, args.engine, font_path)
     print("本机合成回归通过")

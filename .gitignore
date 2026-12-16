@@ -40,3 +40,6 @@ __pycache__/
 !examples/review.json
 !references/report.png
 !tests/fixtures/[01][0-9].png
+!web/demo.png
+!web/page.html
+!references/browser.png

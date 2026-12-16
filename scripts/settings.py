@@ -1,4 +1,4 @@
-"""校验所有进入原生计算的参数。脚本不读取或执行配置中的命令。"""
+"""校验所有进入引擎计算的参数。脚本不读取或执行配置中的命令。"""
 
 import json
 import re
@@ -18,7 +18,6 @@ LIMITS = {
     "top": (1, 20, int),
 }
 OPTIONS = set(LIMITS) | {"font", "smooth", "ignore_edges", "candidates", "tests", "sizes"}
-DEFAULT_FONT = "PingFangSC-Regular"
 
 
 def objects(data, keys, label):
@@ -65,8 +64,7 @@ def validate(data, scope="file"):
     ):
         raise ValueError("请填写字体的 PostScript 名称")
     if "source_sha256" in data and (
-        not isinstance(data["source_sha256"], str)
-        or not re.fullmatch(r"[a-f0-9]{64}", data["source_sha256"])
+        not isinstance(data["source_sha256"], str) or not re.fullmatch(r"[a-f0-9]{64}", data["source_sha256"])
     ):
         raise ValueError("source_sha256 无效")
     candidates = data.get("candidates", [])
@@ -135,7 +133,6 @@ def engine_options(part, base, region, mode):
     opts["candidates"] = list(
         dict.fromkeys(opts.get("candidates", []) + [t["text"] for t in opts.get("tests", [])])
     )
-    opts.setdefault("font", DEFAULT_FONT)
     validate(opts, "defaults")
     if abs(part["bg"] - part["fg"]) < 32:
         raise ValueError("请检查前景和背景灰度，对比度过小")

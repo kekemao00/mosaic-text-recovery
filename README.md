@@ -1,49 +1,59 @@
 # Mosaic Text Recovery · 马赛克文字复核
 
-[![macOS 回归测试](https://github.com/kekemao00/mosaic-text-recovery/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/kekemao00/mosaic-text-recovery/actions/workflows/ci.yml)
-[正式版与校验文件](https://github.com/kekemao00/mosaic-text-recovery/releases/latest) · [批量使用指南](references/workflow.md) · [原理与判读](references/evidence.md) · [MIT](LICENSE)
+[![跨平台回归测试](https://github.com/kekemao00/mosaic-text-recovery/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/kekemao00/mosaic-text-recovery/actions/workflows/ci.yml)
+[打开网页版](https://kekemao00.github.io/mosaic-text-recovery/) · [下载离线版和命令行](https://github.com/kekemao00/mosaic-text-recovery/releases/tag/v1.1.0) · [批量使用指南](references/workflow.md) · [原理与判读](references/evidence.md)
 
-在 macOS 本地比较中文截图里的规则方块马赛克与几种可能的读法。工具按原图网格重新渲染每句候选，显示逐块差异和排版微调后的排名。也可以先不给候选，按字位检索一至四字的词组。
+给定一张保留规则方块的中文截图，**哪种读法更符合原图？** 工具将几种可能的句子重新渲染、打码，逐块比较原图与模拟结果。还没有候选时，可以用本地词典逐位置查找一至四字词组。
 
-**最适合回答“哪种读法更符合这张图？”** 方块均值会丢失笔画，不同句子可能产生相近的结果。纯色覆盖、失焦模糊、强压缩或缩放后的网格通常无法可靠判断。请只处理你有权分析的材料。
+方块均值会丢失笔画。不同原文可能产生相近色块，排名第一的候选也可能是错的。纯色遮盖、模糊和强压缩通常无法可靠判断。请只处理你有权分析的材料。
 
-![合成样本的本地报告，四个候选按误差排序，上方逐块展示取样、模拟和差异](references/report.png)
+![在浏览器中选择一行规则色块，比较给定句子和模拟结果](references/browser.png)
 
-## 跑通两个例子
+## 选择使用方式
 
-准备 macOS、Python 3.10 或更高版本、Xcode 命令行工具和系统苹方简体常规体。用 `xcrun --find clang++` 检查编译器，缺少时运行 `xcode-select --install`，完成安装后再继续。Python 依赖只有 Pillow。词典已随包提供。
+| 设备与需求 | 入口 | 可用功能 |
+| --- | --- | --- |
+| 手机、平板或电脑，处理一张图 | [GitHub Pages](https://kekemao00.github.io/mosaic-text-recovery/) | 自动定位、手动调整、逐区复核、独立搜词、检验重复词、切换字体、导出当前区域 JSON |
+| 断网使用 | [单文件 HTML](https://github.com/kekemao00/mosaic-text-recovery/releases/download/v1.1.0/mosaic-text-recovery-1.1.0.html) | 与在线页面相同，已内嵌字体、词典和计算模块 |
+| Windows、Linux、macOS 批处理 | [命令行 ZIP](https://github.com/kekemao00/mosaic-text-recovery/releases/download/v1.1.0/mosaic-text-recovery-1.1.0.zip) | 多文件、多区域、自定义词典、并行、续跑、完整 HTML 与表格报告 |
+| macOS 上复核系统字体 | 命令行加 `--engine coretext` | 使用原生 CoreText 和已安装的 PostScript 字体，保留 1.0 的计算路径 |
 
-从 [v1.0.0](https://github.com/kekemao00/mosaic-text-recovery/releases/tag/v1.0.0) 下载 `mosaic-text-recovery-1.0.0.zip` 及同名 `.sha256` 文件。在存放两份文件的目录执行以下命令，确保解压目标尚不存在。
+**网页无需安装 Python、Node.js 或浏览器插件。** 使用支持 WebAssembly、Web Worker 和 DecompressionStream 的现代浏览器。iPhone、iPad 和 Android 建议直接打开网页。部分系统的文件预览器不会执行离线 HTML，请在完整浏览器中打开。网页加载后，可断网选图和计算。页面没有图片上传接口、远程模型或统计脚本。访问网站本身会连接 GitHub Pages。
 
-```sh
-shasum -a 256 -c mosaic-text-recovery-1.0.0.zip.sha256 &&
-  unzip -q mosaic-text-recovery-1.0.0.zip &&
-  cd mosaic-text-recovery
+## 第一次使用
+
+1. 打开网页，点“复核候选”。默认载入合成示例，原文是“今天有风明天有风”。点选不同候选，观察哪些格子的差异变大。下方可查看两处“有风”的单独和联合排名。
+2. 点“选择图片”，也可以拖入或粘贴截图。优先使用未缩放的 PNG。从“当前区域”选一行，检查绿色选框是否准确。网页单图限 32 MiB、1200 万像素，单边最多 8192 像素。
+3. 每行填写一句候选，尽量每次只改一个疑点。要检验某个词，在第一句里写上该词，再填写“检验词”。没有可靠假设时点“独立搜词”，该模式不使用候选文字。
+4. 对照同一版式的误差、各自最佳拟合、七种版式下的领先次数。结果接近时保留不同读法。在“字体与排版”里可以选择可信的本地 TTF、OTF、TTC 字体。换图前请先导出 JSON。换图仅保留已选字体和字面序号，清空或载入示例会恢复默认字体。
+
+## 安装批处理工具
+
+从[发行页](https://github.com/kekemao00/mosaic-text-recovery/releases/tag/v1.1.0)下载 ZIP 和同名 `.sha256` 文件，核对后解压并进入 `mosaic-text-recovery`。也可克隆 `git clone --branch v1.1.0 --depth 1 https://github.com/kekemao00/mosaic-text-recovery.git`。
+
+通用引擎需要 Python 3.10+、Pillow 和 Node.js 22+。已附带编译好的 WebAssembly 模块和 Noto Sans SC 字体，无需 npm 安装或本地 C++ 编译。仅定位网格用 `--mode scan`，只需 Python 和 Pillow。
+
+**Windows PowerShell**
+
+```powershell
+py -3 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe scripts/recover.py examples/input -o output/demo --config examples/review.json --engine portable --jobs 2
+Start-Process .\output\demo\index.html
 ```
 
-也可以直接克隆源码。两种方式任选一种。
-
-```sh
-git clone --branch v1.0.0 --depth 1 https://github.com/kekemao00/mosaic-text-recovery.git
-cd mosaic-text-recovery
-```
-
-在项目目录安装依赖并运行合成示例。首次计算会临时编译本地引擎。
+**Linux 与 macOS**
 
 ```sh
 python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install -r requirements.txt
-python scripts/recover.py examples/input -o output/demo --config examples/review.json --jobs 2
-open output/demo/index.html
+python scripts/recover.py examples/input -o output/demo --config examples/review.json --engine portable --jobs 2
 ```
 
-点开文件名查看每个区域。两张图均由 [自测脚本](scripts/selftest.py) 合成，可核对[候选配置](examples/review.json)。以下是发布时一次本机运行的结果。
+用浏览器打开 `output/demo/index.html`。下文用 `python` 表示安装依赖的解释器，在 PowerShell 中可继续使用 `.\.venv\Scripts\python.exe`。示例输入和[复核配置](examples/review.json)全部由程序合成，亦可查看 [CoreText 版示例报告](references/report.png)。
 
-| 输入 | 合成前的文字 | 如何读报告 |
-| --- | --- | --- |
-| [weather.png](examples/input/weather.png) | 今天有风明天有风 | 正确候选在 7 种版式下均领先。在下方的重复词检验中查看两处“有风”分别替换与同时替换的排名。 |
-| [weekend.png](examples/input/weekend.png) | 周末一起爬山 | “明天一起爬山”排在第一，却只在 7 次比较中领先 4 次。报告标记为“难区分”。正确答案排在第二。 |
+默认 `--engine auto` 在安装了 Xcode 命令行工具的 Mac 上优先使用 CoreText，其他环境走通用引擎。CoreText 默认使用苹方简体常规体，单独使用时不依赖 Node.js。用 `--font-file "本机字体.ttc" --font-index 0` 自动切换通用引擎。跨设备对照时请使用同一图片、字体文件、字面序号、候选与引擎。
 
 ## 处理自己的图片
 
@@ -51,7 +61,6 @@ open output/demo/index.html
 
 ```sh
 python scripts/recover.py "./原图" -o "./output/search" --recursive --jobs 2 --resume
-open "./output/search/index.html"
 ```
 
 1. 看汇总中的失败、未检出和定位区域。打开单图页，检查是否漏行或把两行合并。只需定位时加 `--mode scan`。
@@ -61,7 +70,6 @@ open "./output/search/index.html"
 ```sh
 python scripts/recover.py "./原图" -o "./output/verify" --mode verify \
   --config "./output/review.json" --recursive --jobs 2 --resume
-open "./output/verify/index.html"
 ```
 
 | 需要查看的内容 | 输出 |
@@ -83,19 +91,22 @@ CLI 读取本机文件，分析过程无需联网。使用助手时，传给助�
 
 ## 验证与局限
 
-在 Apple Silicon、macOS 26.6.2、Python 3.14.6 和 Pillow 12.3.0 上，运行 `python scripts/selftest.py --out ./首次验收` 得到下表。每次请用新目录。省略 `--out` 会在临时目录测试，结束后清理样本。加 `--fixtures` 可使用随包的 12 张合成明文重新生成马赛克和 4 张对照图。Pillow 无法直接读取苹方文件时会自动走这条路径，CoreText 仍需能使用苹方。
+```sh
+python scripts/selftest.py --engine portable
+python scripts/selftest.py --engine portable --fixtures
+```
 
-| 检查 | 结果 | 统计口径 |
-| --- | ---: | --- |
-| 网格定位 | 12 / 12 | 块宽、水平及垂直相位都匹配 |
-| 四选一首位命中 | 11 / 12 | 每组都含正确答案，候选顺序打乱 |
-| 标记“候选领先” | 10 / 12 | 另有一条难区分、一条拟合较差 |
-| 无提示整句首位命中 | 2 / 12 | 自动拼接文本逐字等于合成前的文字 |
-| 无网格对照误检 | 0 / 4 | 空白、明文、模糊和实心遮挡各一张 |
+第一条用 Pillow 按随包 Noto 字体生成明文。第二条用预先绘制的苹方明文重建色块。macOS 还可执行 `python scripts/selftest.py --engine coretext --fixtures`。加 `--out ./首次验收` 在新目录保留样本与结果。
 
-这些是固定小样本的回归数据，不能外推成真实截图的准确率。即使某句稳定领先，原话也可能根本没有出现在候选中。缩放、字体差异、半角字符和多行混杂都可能改变排名。详见[判读与验证](references/evidence.md)。
+| 合成明文 → 复核引擎 | 网格定位 | 四选一首位命中 | 未提供候选时整句首位命中 | 无网格误检 |
+| --- | ---: | ---: | ---: | ---: |
+| Noto Sans SC → 通用 Noto Sans SC | 12/12 | 12/12 | 6/12 | 0/4 |
+| 苹方 → 通用 Noto Sans SC | 12/12 | 12/12 | 0/12 | 0/4 |
+| 苹方 → macOS CoreText 苹方 | 12/12 | 11/12 | 2/12 | 0/4 |
+
+四选一的每组都含原句，候选顺序已打乱。无提示时要求首位自动拼接与整句逐字一致。缩放、字体差异、半角字符、换行都会改变排名。**这组小样本只用于回归测试，不能外推成真实截图的准确率。** 更多判读规则见[判读与验证](references/evidence.md)。
 
 ## 参与与许可
 
-- [贡献指南](CONTRIBUTING.md) · [安全与隐私](SECURITY.md) · [版本记录](CHANGELOG.md)
-- 本项目采用 [MIT 许可证](LICENSE)。随包的 [jieba 0.42.1 词典](https://pypi.org/project/jieba/0.42.1/) 保留[原作者的 MIT 声明](assets/jieba-LICENSE.txt)及[来源与校验值](references/evidence.md)。安装时单独获取 Pillow，系统字体由本机提供。
+- [贡献与构建指南](CONTRIBUTING.md) · [隐私与安全](SECURITY.md) · [版本记录](CHANGELOG.md)
+- 原创内容采用 [MIT](LICENSE)。随包字体按 SIL OFL 1.1 分发。词典、JSON 解析器、FreeType、zlib 和编译运行库等分别保留[第三方许可及来源](THIRD_PARTY.md)。

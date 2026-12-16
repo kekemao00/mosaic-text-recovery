@@ -4,11 +4,20 @@
 
 在 Codex 中附上原始截图或指明目录，直接说“用 $mosaic-text-recovery 批量分析这批图，区分独立线索、候选句和还不能判断的地方，交付对照报告”。有前后文时一并提供。脚本只处理图片与配置，不调用远程模型。上下文推断由使用技能的助手或复核人完成。
 
-独立使用时，在 macOS 上解压并进入 `mosaic-text-recovery` 目录。先确认 `python3` 为 3.10 或以上、能导入 Pillow、`xcrun --find clang++` 能定位编译器。建议按 [README](../README.md) 创建并激活虚拟环境，通过 requirements.txt 安装依赖。字体来自本机，默认 `PingFangSC-Regular`。无需安装 jieba 或下载字体。
+单张截图可以在[网页版](https://kekemao00.github.io/mosaic-text-recovery/)操作，功能与单文件 HTML 一致。目录批处理请按 [README](../README.md) 准备 Python 3.10+ 和 Pillow。以下示例的 `python` 指该虚拟环境的解释器。
+
+| 引擎 | 运行环境 | 字体 |
+| --- | --- | --- |
+| `--engine auto` | 默认选择。有可用命令行工具的 macOS 优先原生，其余使用通用引擎 | 由所选引擎决定 |
+| `--engine portable` | Windows、Linux、macOS，需 Node.js 22+ | 默认使用内置 Noto Sans SC。加 `--font-file ./字体.ttc --font-index 0` 指定本地字体，最大 64 MiB |
+| `--engine coretext` | macOS，需 Xcode 命令行工具。首次计算在临时目录编译 | 默认 `PingFangSC-Regular`，可按区域设置 PostScript 名称 |
+| `--mode scan` | 只依赖 Python 和 Pillow | 不加载字体、词典或文字计算引擎 |
+
+`--font-file` 不接受配置文件传入的路径，指定时自动选择通用引擎。通用版用同一个字面处理整批。使用 `--engine portable` 可在不同系统上比较相同的复核条件。网页版也使用通用模块，单次处理一图，逐区域导出。浏览器解码器、色彩转换与命令行可能略有差异。
 
 ```sh
-python3 scripts/selftest.py --out ./首次验收
-python3 scripts/recover.py "./原图" -o "./批次01/检索" --recursive --jobs 2 --resume
+python scripts/selftest.py --out ./首次验收
+python scripts/recover.py "./原图" -o "./批次01/检索" --recursive --jobs 2 --resume
 ```
 
 第一条是可选验收，会生成带答案的合成样本和报告，指定的目录须尚不存在。第二条也可把 `./原图` 换成单张图片。只做快速定位时追加 `--mode scan`。在检索结果中打开 `index.html`，按文件名进入单图页。直接运行 CLI 到这一步得到逐位词语和假设，尚未引入对话语境。
@@ -19,7 +28,7 @@ python3 scripts/recover.py "./原图" -o "./批次01/检索" --recursive --jobs 
 
 ```json
 {
-  "defaults": {"font": "PingFangSC-Regular", "top": 5},
+  "defaults": {"top": 5},
   "files": {
     "例图.png": {
       "candidates": ["今天有风明天有风", "今天有雨明天有雨", "今天有风明天有雨"],
@@ -30,7 +39,7 @@ python3 scripts/recover.py "./原图" -o "./批次01/检索" --recursive --jobs 
 ```
 
 ```sh
-python3 scripts/recover.py "./原图" -o "./批次01/复核" \
+python scripts/recover.py "./原图" -o "./批次01/复核" \
   --mode verify --config "./批次01/复核.json" --recursive --jobs 2 --resume
 ```
 
@@ -59,7 +68,7 @@ python3 scripts/recover.py "./原图" -o "./批次01/复核" \
 |---|---|
 | `box`、`block` | 从左上角开始，坐标从 0 计。依次左、上、右、下，右下不含。边界对齐网格，宽高都是块宽的整倍数。每格 3–32 px，每框一行，至多 640 列、18 行。 |
 | `bg`、`fg` | 0–255 灰度。优先取同一气泡内未覆盖的底色与原字笔画。自动前景采用浅底 26、深底 235，可覆盖。 |
-| `font`、`smooth` | 已安装字体的 PostScript 名称。平滑默认为两种都尝试，校准后可固定为 `true` 或 `false`。 |
+| `font`、`smooth` | `font` 在 CoreText 下是已安装字体的 PostScript 名称。通用版优先省略，模板会记录 `NotoSansSC-Regular` 或 `external`。跨引擎复核时请移除旧的 `font` 并重新选择字体。自定义字体需再次传入文件。两种渲染策略默认都会比对，也可指定 `true` 或 `false`。在 CoreText 下控制平滑，在 FreeType 下控制字形微调。 |
 | `size` 或 `sizes` | 固定字号或最多 12 个待测字号，8–48 像素。与设备缩放有关，不直接套用界面标注的点数。 |
 | `x`、`baseline`、`step`、`space` | 原图中的首字横坐标、整数基线纵坐标、每个全角字的前进距离和半角空格宽度，单位像素。没有证据就省略，程序会搜索。 |
 | `length`、`top`、`prior` | 盲搜全角字数提示 1–48、各位置保留数 1–20、词频权重 0–12。默认后两项为 5 和 1.8。设 0 权重可关闭词频。 |
@@ -72,7 +81,7 @@ python3 scripts/recover.py "./原图" -o "./批次01/复核" \
 - `summary.csv` 适合表格筛选，`summary.jsonl` 每图一行，`regions.jsonl` 每区域一行。后者区分自动生成的 `blind_clues`、逐位双字词 `terms` 与给定候选 `given`。`items/…/result.json` 保留坐标、灰度数组、排名和误差。每个 `report.html` 无需联网即可打开。
 - 默认只读当前目录。`--recursive` 包含非隐藏子目录，跳过符号链接及已标记的输出目录。支持单帧 PNG、BMP、TIFF、JPEG、WebP。每图最多 80 MiB、2500 万像素，最长边不超过 65535 像素。尺寸较大请按行无缩放裁切。透明部分合成在白底上，坐标以校正方向后的图为准。
 - `--jobs` 接受 1–4，默认 1。先以 1 或 2 个工作进程跑代表性样本。词典和字形只在当批进程内复用。每个进程独立占用内存，高分辨率或大字号用 1。
-- `--resume` 仅复用同源图、同有效配置、相同模式、代码、词典和记录环境，且完整性校验通过的成功结果。更换同名字体文件后去掉 `--resume` 重跑。报告目录限定当前批次，复用目录会刷新汇总及同模式下的同名结果，移走的图片可能仍有旧详情。对外整理时使用新目录，避免混入历史内容。
+- `--resume` 仅复用同源图、同有效配置、相同模式、代码、词典和记录环境，且完整性校验通过的成功结果。通用版记录字体文件 SHA-256 和字面序号，字体内容改变后会重算。CoreText 更换同名字体文件后请去掉 `--resume` 重跑。报告目录限定当前批次，复用目录会刷新汇总及同模式下的同名结果，移走的图片可能仍有旧详情。对外整理时使用新目录，避免混入历史内容。
 - 返回 0 表示本批计算已结束，含未检出或无法判断。1 表示至少一图或一区失败，其余已完成。2 表示参数、配置或输出错误。一个输出目录同一时间只能由一个批次写入。
 - 自定义词表用 `--lexicon ./行业词.txt`，UTF-8 每行“词语 空格 正整数词频”，后续词性列忽略。会替换通用词表，合并词表时先在输出目录外生成新文件。仅检索一至四个汉字，单字及常用标点会补入。
 
@@ -80,6 +89,8 @@ python3 scripts/recover.py "./原图" -o "./批次01/复核" \
 
 | 现象 | 先检查什么 |
 | --- | --- |
+| 缺少通用引擎 | 检查 `node --version` 和 `scripts/wasm` 下的 `mosaic.js`、`mosaic.wasm`。解压完整 ZIP，或直接打开离线 HTML。 |
+| 配置字体与引擎不符 | 用同一引擎与字体重新复核，或移除旧模板中的 `font`，保留 `source_sha256` 和坐标。 |
 | 编译排版引擎失败 | 运行 `xcrun --find clang++`，核对命令行工具是否可用。只定位网格可先用 `--mode scan`。 |
 | 检测到网格，结果却是“待填候选” | 检查 `--mode verify` 的配置。区域内的空候选数组会覆盖文件和批次默认值。 |
 | 输入同一目录后未匹配配置 | `files` 使用相对于输入根目录的路径。单文件输入只填文件名。替换图片后请从该图重新生成模板。 |

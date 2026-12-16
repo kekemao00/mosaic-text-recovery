@@ -1,0 +1,7 @@
+* text=auto eol=lf
+*.png binary
+*.otf binary
+*.wasm binary
+scripts/vendor/* -text linguist-vendored
+scripts/wasm/* -text linguist-generated
+assets/* -text

@@ -86,10 +86,16 @@ def compare(r, score=None):
     return f"<figure>{content}</figure>"
 
 
-def geometry(l, smooth):
+def geometry(l, smooth, r):
+    font = r["options"]["font"]
+    portable = r.get("engine") == "portable"
+    engine = "FreeType" if portable else "CoreText"
+    name = "自选字体" if font == "external" else font
+    setting = "字形微调" if portable else "平滑"
     return (
+        f"{engine} · {safe(name)}　"
         f"字号 {l['size']:g} px　起点 {l['x']:g}　基线 {l['baseline']}　"
-        f"步长 {l['step']:g} px　空格 {l['space']:g} px　平滑{'开' if smooth else '关'}"
+        f"步长 {l['step']:g} px　空格 {l['space']:g} px　{setting}{'开' if smooth else '关'}"
     )
 
 
@@ -108,7 +114,7 @@ def verified(r):
     body = "<h3>给定候选的复核结果</h3>"
     if r["status"] == "review":
         body += f'<div class="lead">{safe(winner["text"])}</div>'
-    body += f'<p class="meta">共用版式　{geometry(v["layout"], v["smooth"])}</p>'
+    body += f'<p class="meta">共用版式　{geometry(v["layout"], v["smooth"], r)}</p>'
     body += compare(r, winner["shared"])
     body += table(["候选句，按各自拟合排序", "平均绝对差", "同版式误差", "各自拟合", "扰动领先"], rows)
     body += (
@@ -150,7 +156,7 @@ def blind(r):
         )
     counts = "、".join(f"{n:,}" for n in r["dictionary_counts"])
     body = (
-        f'<h3>独立检索 · 约 {b["length"]} 个全角字位</h3><p class="meta">{geometry(b["layout"], b["smooth"])}</p>'
+        f'<h3>独立检索 · 约 {b["length"]} 个全角字位</h3><p class="meta">{geometry(b["layout"], b["smooth"], r)}</p>'
         f"<details><summary>逐位置查词与词频影响</summary><p>一到四字的词条数依次为 {counts}。"
         f"词频权重 {b['prior']:g}。局部色块可能同时包含相邻字，应在整句里再次比对。</p>"
     )

@@ -1,8 +1,8 @@
-name: macOS 回归测试
+name: 跨平台回归测试
 
 on:
   push:
-    branches: [main]
+    branches: [main, "codex/cross-platform"]
   pull_request:
   workflow_dispatch:
 
@@ -13,7 +13,7 @@ jobs:
   test:
     name: ${{ matrix.os }} · Python ${{ matrix.python }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 18
     strategy:
       fail-fast: false
       matrix:
@@ -22,6 +22,10 @@ jobs:
             python: "3.10"
           - os: macos-26
             python: "3.14"
+          - os: windows-2025
+            python: "3.14"
+          - os: ubuntu-24.04
+            python: "3.10"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,19 +33,35 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          package-manager-cache: false
       - name: 安装依赖
         run: |
           python -m pip install --only-binary=:all: -r requirements.txt
           python -m pip check
-      - name: 检查原生引擎和命令行
+      - name: 检查原生后端
+        if: runner.os == 'macOS'
+        run: xcrun clang++ -std=c++17 -fobjc-arc -Wall -Wextra -Werror -fsyntax-only scripts/engine.mm
+      - name: 命令行、文件系统及网格一致性
+        run: python -m unittest discover -s tests -v
+      - name: 构建并校验发行包
         run: |
-          xcrun clang++ -std=c++17 -fobjc-arc -Wall -Wextra -Werror -fsyntax-only scripts/engine.mm
-          python -m unittest discover -s tests -v
-      - name: 从发行包运行合成回归
+          python tools/package.py
+          python -c "from pathlib import Path; import hashlib,zipfile; d=Path('dist'); assert len(list(d.glob('*.sha256')))==2; assert all(hashlib.sha256(p.with_suffix('').read_bytes()).hexdigest()==p.read_text().split()[0] for p in d.glob('*.sha256')); zipfile.ZipFile(next(d.glob('*.zip'))).extractall(d)"
+      - name: 从发行包运行通用引擎的同字体和跨字体回归
+        working-directory: dist/mosaic-text-recovery
         run: |
-          sh tools/package.sh
-          cd dist
-          shasum -a 256 -c *.sha256
-          unzip -q *.zip
-          cd mosaic-text-recovery
-          python scripts/selftest.py --fixtures
+          python scripts/selftest.py --engine portable
+          python scripts/selftest.py --engine portable --fixtures
+      - name: 从发行包运行原生引擎回归
+        if: runner.os == 'macOS'
+        working-directory: dist/mosaic-text-recovery
+        run: python scripts/selftest.py --engine coretext --fixtures
+      - name: 浏览器离线验收
+        if: runner.os == 'Linux'
+        run: |
+          python -m pip install --only-binary=:all: playwright==1.66.0
+          python -m playwright install --with-deps chromium
+          python tools/check_web.py dist/*.html

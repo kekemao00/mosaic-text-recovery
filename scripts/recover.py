@@ -1,23 +1,24 @@
 #!/usr/bin/env python3
-"""本机规则马赛克文字复核入口。一个批次只编译一次，每个工作线程复用一个原生进程。"""
+"""本机规则马赛克文字复核入口。每个工作线程复用一个引擎进程。"""
 
 import sys
 
 sys.dont_write_bytecode = True
 import argparse
-import fcntl
 import hashlib
 import io
 import json
 import logging
 import os
 import platform
-import select
+import shutil
+import stat
 import subprocess
 import tempfile
 import threading
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
 from pathlib import Path
 
 try:
@@ -34,7 +35,8 @@ HERE = Path(__file__).resolve().parent
 LEXICON = HERE.parent / "assets" / "jieba.txt"
 EXTENSIONS = {".png", ".bmp", ".tif", ".tiff", ".jpg", ".jpeg", ".webp"}
 MARKER = ".mosaic-reports-v1"
-VERSION = "1.0.0"
+VERSION = "1.1.0"
+DEFAULT_FACE = HERE.parent / "assets" / "NotoSansSC-Regular.otf"
 
 
 def dump(v, indent=None):
@@ -46,15 +48,24 @@ def sha(data):
 
 
 def atomic(path, text):
-    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as out:
-        temp = Path(out.name)
-        try:
-            out.write(text)
-            out.flush()
-            os.replace(temp, path)
-        finally:
-            if temp.exists():
-                temp.unlink()
+    # Windows 不允许替换仍打开的临时文件。二进制写入也能让各平台的校验值保持一致。
+    temp = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
+            temp = Path(out.name)
+            out.write(text.encode("utf-8"))
+        os.replace(temp, path)
+    finally:
+        if temp:
+            temp.unlink(missing_ok=True)
+
+
+def redirected(path):
+    if path.is_symlink():
+        return True
+    if os.name == "nt" and path.exists():
+        return bool(path.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+    return False
 
 
 def open_out(path):
@@ -62,15 +73,27 @@ def open_out(path):
     marker = path / MARKER
     if not marker.exists() and any(path.iterdir()):
         raise ValueError("请使用新的输出目录，已有其他内容的目录不会被改写")
-    if marker.is_symlink() or (path / "items").is_symlink():
+    if redirected(marker) or redirected(path / "items"):
         raise ValueError("输出目录包含重定向，已停止写入")
-    lock = marker.open("a+")
+    lock = marker.open("a+b")
     try:
-        fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
+        if os.name == "nt":
+            import msvcrt
+
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as exc:
         lock.close()
-        raise ValueError("另一个批次正在使用这个输出目录") from None
-    (path / "items").mkdir(exist_ok=True)
+        raise ValueError("无法锁定报告目录，请检查权限或等待另一个批次完成") from exc
+    try:
+        (path / "items").mkdir(exist_ok=True)
+    except OSError:
+        lock.close()
+        raise
     return lock
 
 
@@ -91,6 +114,7 @@ def inputs(path, out, recursive):
             for d in dirs
             if recursive
             and not d.startswith(".")
+            and not redirected(folder / d)
             and (folder / d) != out
             and not (folder / d / MARKER).exists()
         )
@@ -99,7 +123,7 @@ def inputs(path, out, recursive):
             if (
                 fp.suffix.lower() in EXTENSIONS
                 and not name.startswith(".")
-                and not fp.is_symlink()
+                and not redirected(fp)
                 and fp.is_file()
             ):
                 rows.append((fp.relative_to(path).as_posix(), fp))
@@ -110,7 +134,7 @@ def inputs(path, out, recursive):
 
 def compile_engine(path):
     if sys.platform != "darwin" or not Path("/usr/bin/clang++").exists():
-        raise RuntimeError("文字计算需要 macOS 和 Xcode 命令行工具。可先用 --mode scan 检查网格")
+        raise RuntimeError("CoreText 需要 macOS 和 Xcode 命令行工具，也可用 --engine portable")
     command = [
         "/usr/bin/clang++",
         "-std=c++17",
@@ -131,13 +155,63 @@ def compile_engine(path):
         raise RuntimeError("编译排版引擎失败\n" + r.stderr[:1700])
 
 
+def select_engine(args):
+    if args.engine == "coretext" and (args.font_file or args.font_index):
+        raise ValueError("--font-file 和 --font-index 仅用于通用引擎")
+    if args.font_index and not args.font_file:
+        raise ValueError("指定 --font-index 时请同时传入 --font-file")
+    if args.mode == "scan":
+        args.engine = "scan"
+        return
+    if args.engine == "auto":
+        args.engine = "portable"
+        if not args.font_file and sys.platform == "darwin" and Path("/usr/bin/xcrun").is_file():
+            probe = subprocess.run(
+                ["/usr/bin/xcrun", "--find", "clang++"], capture_output=True, timeout=10, check=False
+            )
+            if probe.returncode == 0:
+                args.engine = "coretext"
+    if args.engine == "coretext" and sys.platform != "darwin":
+        raise ValueError("CoreText 仅适用于 macOS，请改用 --engine portable")
+    if args.engine == "portable":
+        args.font_file = args.font_file or DEFAULT_FACE
+        if not args.font_file.is_file() or not 0 < args.font_file.stat().st_size <= 64 * 1024**2:
+            raise ValueError("字体文件不存在、为空或超过 64 MiB")
+
+
 class Engines:
-    def __init__(self, path, lexicon):
-        self.command = [str(path), str(lexicon)]
+    def __init__(self, path, args):
+        self.path = path
+        self.args = args
+        self.command = None
         self.build_lock = threading.Lock()
         self.build_error = None
         self.local = threading.local()
         self.all = []
+        self.io = ThreadPoolExecutor(max_workers=args.jobs)
+
+    def prepare(self):
+        if self.args.engine == "coretext":
+            compile_engine(self.path)
+            return [str(self.path), str(self.args.lexicon)]
+        node = shutil.which("node")
+        if not node:
+            raise RuntimeError("通用引擎需要 Node.js 22 或更高版本。也可直接使用离线网页版")
+        if not all((HERE / "wasm" / f"mosaic.{ext}").is_file() for ext in ("js", "wasm")):
+            raise RuntimeError("缺少通用计算模块，请使用完整发行包或重新编译 WebAssembly")
+        return [
+            node,
+            str(HERE / "worker.cjs"),
+            str(self.args.font_file),
+            str(self.args.font_index),
+            str(self.args.lexicon),
+        ]
+
+    @staticmethod
+    def exchange(p, payload):
+        p.stdin.write(payload)
+        p.stdin.flush()
+        return p.stdout.readline()
 
     @staticmethod
     def stop(p):
@@ -156,9 +230,9 @@ class Engines:
         with self.build_lock:
             if self.build_error:
                 raise RuntimeError(self.build_error)
-            if not Path(self.command[0]).is_file():
+            if self.command is None:
                 try:
-                    compile_engine(Path(self.command[0]))
+                    self.command = self.prepare()
                 except Exception as exc:
                     self.build_error = str(exc)
                     raise
@@ -169,16 +243,17 @@ class Engines:
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
-                cwd=Path(self.command[0]).parent,
+                cwd=self.path.parent,
             )
             self.all.append(p)
             self.local.proc = p
         try:
-            p.stdin.write((dump(region) + "\n").encode("utf-8"))
-            p.stdin.flush()
-            if not select.select([p.stdout], [], [], 120)[0]:
-                raise TimeoutError("单行计算超过 120 秒，请拆分候选或减小区域")
-            data = p.stdout.readline()
+            # Windows 的匿名管道不支持 select。让独立线程负责完整读写，超时终止子进程。
+            pending = self.io.submit(self.exchange, p, (dump(region) + "\n").encode("utf-8"))
+            try:
+                data = pending.result(timeout=120)
+            except FutureTimeout:
+                raise TimeoutError("单行计算超过 120 秒，请拆分候选或减小区域") from None
             if not data:
                 raise RuntimeError("排版引擎意外退出，将为下一行重启")
             result = json.loads(data)
@@ -193,18 +268,23 @@ class Engines:
     def close(self):
         for p in self.all:
             self.stop(p)
+        self.io.shutdown(wait=True)
 
 
 def fingerprint(args):
     source = hashlib.sha256()
-    for path in sorted(HERE.iterdir()):
-        if path.suffix in {".py", ".mm", ".hpp"}:
-            source.update(path.name.encode() + b"\0" + path.read_bytes())
+    paths = [*HERE.iterdir(), *HERE.glob("vendor/*.hpp"), *HERE.glob("wasm/mosaic.*")]
+    for path in sorted(paths):
+        if path.suffix in {".py", ".mm", ".hpp", ".cpp", ".js", ".cjs", ".wasm"}:
+            source.update(path.relative_to(HERE).as_posix().encode() + b"\0" + path.read_bytes())
     if args.mode != "scan" and (not args.lexicon.is_file() or args.lexicon.stat().st_size > 64 * 1024**2):
         raise ValueError("词典不存在或超过 64 MiB")
     return {
         "version": VERSION,
         "mode": args.mode,
+        "engine": args.engine,
+        "font_sha256": sha(args.font_file.read_bytes()) if args.engine == "portable" else None,
+        "font_index": args.font_index if args.engine == "portable" else None,
         "code_sha256": source.hexdigest(),
         "lexicon_sha256": sha(args.lexicon.read_bytes()) if args.mode != "scan" else None,
         "system": platform.mac_ver()[0] or platform.system(),
@@ -246,7 +326,7 @@ def process(entry, args, defaults, files, env, engines):
     rel, fp = entry
     key = args.mode + "-" + sha(rel.encode())[:20]
     folder = args.out / "items" / key
-    if folder.is_symlink():
+    if redirected(folder):
         raise ValueError("拒绝写入重定向的单项目录")
     folder.mkdir(exist_ok=True)
     result_path = folder / "result.json"
@@ -286,7 +366,15 @@ def process(entry, args, defaults, files, env, engines):
             raise ValueError("检测区域超过 500 个，请分图核对")
         for part, settings in parts:
             try:
+                part["engine"] = args.engine
                 part["options"] = engine_options(part, cfg, settings, args.mode)
+                if args.engine == "coretext":
+                    part["options"].setdefault("font", "PingFangSC-Regular")
+                elif args.engine == "portable":
+                    font = "NotoSansSC-Regular" if args.font_file == DEFAULT_FACE else "external"
+                    if part["options"].get("font", font) != font:
+                        raise ValueError("配置中的字体与通用引擎不符。请移除 font，按需传入 --font-file")
+                    part["options"]["font"] = font
                 if (
                     args.mode != "scan"
                     and not part["reasons"]
@@ -378,6 +466,7 @@ def summary(r, cached):
 def run(args):
     defaults, files = get_config(args.config, args.candidates)
     entries = inputs(args.source, args.out, args.recursive)
+    select_engine(args)
     env = fingerprint(args)
     unknown = set(files) - {rel for rel, _ in entries}
     if unknown:
@@ -387,7 +476,7 @@ def run(args):
     summaries, plans = [], {}
     with open_out(args.out), tempfile.TemporaryDirectory(prefix="mosaic-") as temp:
         exe = Path(temp) / "mosaic"
-        engines = Engines(exe, args.lexicon)
+        engines = Engines(exe, args)
         try:
             with ThreadPoolExecutor(max_workers=args.jobs) as pool:
 
@@ -438,6 +527,14 @@ def cli():
         default="search",
         help="只定位、独立搜词并复核、仅复核指定句子，默认 search",
     )
+    parser.add_argument(
+        "--engine",
+        choices=("auto", "coretext", "portable"),
+        default="auto",
+        help="自动选择、macOS 原生或跨平台通用引擎",
+    )
+    parser.add_argument("--font-file", type=Path, help="使用本地 TTF、OTF 或 TTC，自动启用通用引擎")
+    parser.add_argument("--font-index", type=int, default=0, help="字体集合内的字面序号，从 0 开始")
     parser.add_argument("--config", type=Path, help="按相对文件名指定的 UTF-8 JSON")
     parser.add_argument("--candidates", type=Path, help="全批共用的候选句，一行一句")
     parser.add_argument("--lexicon", type=Path, default=LEXICON, help="替换默认词表，UTF-8 词语与可选词频")
@@ -445,7 +542,9 @@ def cli():
     parser.add_argument("--recursive", action="store_true", help="包含子目录，跳过符号链接和报告")
     parser.add_argument("--resume", action="store_true", help="按图片、配置、引擎、环境和词典指纹续跑")
     args = parser.parse_args()
-    for k in ("out", "source", "config", "candidates", "lexicon"):
+    if not 0 <= args.font_index <= 65535:
+        parser.error("--font-index 需要 0 到 65535 之间的整数")
+    for k in ("out", "source", "config", "candidates", "lexicon", "font_file"):
         if getattr(args, k) is not None:
             setattr(args, k, getattr(args, k).expanduser().resolve())
     os.umask(0o077)
@@ -457,4 +556,7 @@ def cli():
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if not stream.isatty():
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
     sys.exit(cli())

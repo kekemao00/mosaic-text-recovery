@@ -1,35 +1,53 @@
 # 参与开发
 
-## 报告问题
+## 复现问题
 
-尽量从 [examples](examples) 里的两张合成图开始复现。请提供版本号、macOS 版本、处理器架构、Python 和 Pillow 版本、可复现命令、预期与实际结果。涉及误判时，说明比较的是网格、独立检索还是给定候选，并附合成图的已知原文。
+优先用 [examples](examples) 的合成图。请提供版本、操作系统、引擎和字体、复现步骤、预期和实际结果。命令行请附 Python、Pillow 和 Node.js 版本，网页版请附浏览器和窗口尺寸。涉及误判时，请区分网格、独立搜词和指定候选三种结果。
 
-不要上传真实聊天、头像、第三方文字、私有词库、整份报告或本机路径。安全问题请按[安全说明](SECURITY.md)私下报告。
+不要上传真实聊天、头像、私有词库、整份报告或本机路径。安全问题按[安全说明](SECURITY.md)私下报告。
 
-## 本地验证
+## 构建和验证
 
-在 macOS 上按 [README](README.md) 安装命令行工具和 Python 依赖。进入项目并激活虚拟环境，执行以下检查。
+按 [README](README.md) 安装 Python 依赖和 Node.js 22+。普通用户和运行测试的贡献者可以直接使用仓库自带的通用模块。修改 C++ 计算逻辑后，使用 Emscripten SDK 7.0.5 重新构建。首次编译会获取 FreeType、zlib 和编译缓存。Windows 可在 WSL 中执行构建脚本。
+
+```sh
+sh tools/build_wasm.sh
+python -m unittest discover -s tests -v
+python scripts/selftest.py --engine portable
+python scripts/selftest.py --engine portable --fixtures
+python tools/build_web.py
+```
+
+在 macOS 额外保留 CoreText 回归。自测使用 `--out` 加一个新目录可保留数据。
 
 ```sh
 xcrun clang++ -std=c++17 -fobjc-arc -Wall -Wextra -Werror -fsyntax-only scripts/engine.mm
-python -m unittest discover -s tests -v
-python scripts/selftest.py
+python scripts/selftest.py --engine coretext --fixtures
 ```
 
-命令行测试会在临时目录运行，检查词典和样本的指纹、错误隔离、输出保护、缓存重算、报告转义以及盲搜与给定候选的独立性。合成回归默认通过 Pillow 绘制输入，使用 CoreText 比较候选。与 CI 对照时运行 `python scripts/selftest.py --fixtures`。持续集成从 [12 张固定合成明文](tests/fixtures) 重建输入，消除各系统字体文件路径和版本对样本生成的影响。需要检查失败样本时加 `--out` 并指定一个未占用的目录。
+浏览器验收需要单独安装测试依赖。先生成 `dist/index.html`，再在无网络的浏览器上下文检查桌面和手机尺寸、示例复核、独立搜词、手动区域及导出。将下方的 `chromium` 替换成 `webkit` 或 `firefox` 可更换内核。
+
+```sh
+python -m pip install playwright==1.66.0
+python -m playwright install chromium
+python tools/check_web.py dist/index.html --browser chromium
+```
 
 ## 修改路径
 
 | 目标 | 入口 |
 | --- | --- |
-| 检测规则网格、提取灰度与边缘 | [detect.py](scripts/detect.py) |
-| 配置校验、候选分级 | [settings.py](scripts/settings.py) |
-| 字形渲染、版式拟合、整句误差 | [engine.mm](scripts/engine.mm) |
+| 定位、灰度与边缘 | [Python](scripts/detect.py)、[浏览器](web/grid.js)、[一致性回归](tests/test_grid.py) |
+| 字形与排版 | [共享核心](scripts/engine.hpp)、[CoreText](scripts/coretext.hpp)、[FreeType](scripts/freetype.hpp) |
 | 词表、逐位检索、重复词替换 | [search.hpp](scripts/search.hpp) |
-| 输入输出、并行、缓存、报告 | [recover.py](scripts/recover.py) 和 [reports.py](scripts/reports.py) |
+| 进程通信和离线报告 | [recover.py](scripts/recover.py)、[worker.cjs](scripts/worker.cjs)、[reports.py](scripts/reports.py) |
+| 浏览器交互与后台计算 | [app.js](web/app.js)、[worker.js](web/worker.js)、[单文件打包](tools/build_web.py) |
+| 参数校验、结果分级和说明 | [settings.py](scripts/settings.py)、[report.js](web/report.js)、[判读规则](references/evidence.md) |
 
-提交前请检查暂存文件清单，补充最小复现或回归测试。算法修改需列出对照条件、改动前后的命中数与误判数，尤其说明退步样本。不要用候选答案影响独立检索。调整输出字段、参数或依赖时，请同步更新使用指南。提交的原创内容按本项目 MIT 许可分发，第三方材料需说明来源与许可。
+算法修改需列出同条件下的命中数、误判数和退步样本。保留独立搜词与给定候选的隔离。请同步更新文档并排除私人测试材料，提交的原创内容按 MIT 许可分发。引入第三方材料须说明来源与许可。
 
-## 生成发行包
+## 生成发行物
 
-维护者在 Git 仓库中更新 `scripts/recover.py` 的 `VERSION`、版本记录和 README 的下载示例，提交后执行 `sh tools/package.sh`。脚本从 `HEAD` 创建带顶层目录的 ZIP 及 SHA-256 文件，存入 `dist/`。请核对 `git ls-files`，在空目录解压并运行自测。正式版本使用对应的 `v主版本.次版本.修订号` 标签，上传已验证的两个文件。
+1. 更新 [版本号](scripts/recover.py)、[版本记录](CHANGELOG.md)及 README 链接。核对 `git ls-files`，包括预编译模块、示例和[第三方声明](THIRD_PARTY.md)。
+2. 从干净提交执行 `python tools/package.py`。脚本按同一个提交生成带顶层目录的 ZIP 和可独立打开的 HTML，分别写入 SHA-256 文件。未跟踪的图片、缓存、配置和报告不参与打包。
+3. 在空目录解压、校验并重跑自测。使用同一提交的版本标签和经过测试的四个文件。Pages 分支根目录使用发行版 HTML 的逐字节副本作为 `index.html`，另附空的 `.nojekyll`。上线后核对公开页面、下载文件的摘要及离线复核。
