@@ -83,7 +83,7 @@ CLI 读取本机文件，分析过程无需联网。使用助手时，传给助�
 
 ## 验证与局限
 
-在 Apple Silicon、macOS 26.6.2、Python 3.14.6 和 Pillow 12.3.0 上，运行 `python scripts/selftest.py --out ./首次验收` 得到下表。每次请用新目录。省略 `--out` 会在临时目录测试，结束后清理样本。
+在 Apple Silicon、macOS 26.6.2、Python 3.14.6 和 Pillow 12.3.0 上，运行 `python scripts/selftest.py --out ./首次验收` 得到下表。每次请用新目录。省略 `--out` 会在临时目录测试，结束后清理样本。加 `--fixtures` 可使用随包的 12 张合成明文重新生成马赛克和 4 张对照图。Pillow 无法直接读取苹方文件时会自动走这条路径，CoreText 仍需能使用苹方。
 
 | 检查 | 结果 | 统计口径 |
 | --- | ---: | --- |

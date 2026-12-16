@@ -44,4 +44,4 @@ jobs:
           shasum -a 256 -c *.sha256
           unzip -q *.zip
           cd mosaic-text-recovery
-          python scripts/selftest.py
+          python scripts/selftest.py --fixtures

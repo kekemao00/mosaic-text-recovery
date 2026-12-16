@@ -67,7 +67,7 @@ def findfont():
                 break
             if font.getname() == ("PingFang SC", "Regular"):
                 return str(path), idx
-    raise RuntimeError("自测需要系统苹方简体常规体，可用 --font 指定本机字体文件并用 --index 指定字面")
+    return None
 
 
 def sample(root, face):
@@ -79,11 +79,18 @@ def sample(root, face):
         text = variants[0]
         bg, fg = [(238, 26), (255, 28), (39, 235), (247, 25)][i % 4]
         step = sz + (0, 0.25, 0.5, 0)[i % 4]
-        im = Image.new("L", (round(step * len(text)) + 100, sz * 3 + 74), bg)
-        font = ImageFont.truetype(face[0], sz, index=face[1])
+        # 固定样本只保存合成明文。取均值、加扰动和生成对照仍由当前环境独立完成。
+        if face is None:
+            path = ENTRY.parents[1] / "tests" / "fixtures" / f"{i + 1:02d}.png"
+            with Image.open(path) as fixture:
+                im = fixture.convert("L")
+        else:
+            im = Image.new("L", (round(step * len(text)) + 100, sz * 3 + 74), bg)
+            font = ImageFont.truetype(face[0], sz, index=face[1])
+            dr = ImageDraw.Draw(im)
+            for n, ch in enumerate(text):
+                dr.text((round(38.2 + n * step), sz + 34), ch, font=font, fill=fg, anchor="ls")
         dr = ImageDraw.Draw(im)
-        for n, ch in enumerate(text):
-            dr.text((round(38.2 + n * step), sz + 34), ch, font=font, fill=fg, anchor="ls")
         if i == 1:
             im.save(root / "明文.png")
             im.filter(ImageFilter.GaussianBlur(3)).save(root / "模糊.png")
@@ -136,6 +143,7 @@ def test(folder, face):
     out = folder / "结果"
     args = ["--config", str(conf), "--jobs", "2"]
     summary = invoke(root, out, *args)
+    check(len(summary) == len(truth) + 4 and truth.keys() <= summary.keys(), "合成输入数量不符")
     metrics = {
         "有标注单行": len(truth),
         "块宽与双轴相位一致": 0,
@@ -207,6 +215,7 @@ def test(folder, face):
     stale = invoke(tiny, folder / "旧配置", *modes, "--config", str(plan), expected=1)
     check("图片内容已变化" in stale["甲/同名.png"]["error"], "错误地复用了旧区域")
     result = {
+        "样本来源": "随包合成明文" if face is None else "本机字体绘制",
         "指标": metrics,
         "样本": cases,
         "批处理检查": "续跑、失败隔离、同名、输入变化与模板保护通过",
@@ -225,11 +234,18 @@ def test(folder, face):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="使用本地合成图片运行独立验收。")
     parser.add_argument("--out", type=Path, help="未使用的目录，指定后保留样本与结果")
-    parser.add_argument("--font", type=Path, help="苹方简体字体文件")
+    inputs = parser.add_mutually_exclusive_group()
+    inputs.add_argument("--font", type=Path, help="苹方简体字体文件")
+    inputs.add_argument("--fixtures", action="store_true", help="使用随包合成明文重新生成测试图")
     parser.add_argument("--index", type=int, default=0, help="字体集合内的字面序号")
     args = parser.parse_args()
     os.umask(0o077)
-    face = (str(args.font), args.index) if args.font else findfont()
+    face = None
+    if not args.fixtures:
+        face = (str(args.font), args.index) if args.font else findfont()
+        if face is None:
+            print("Pillow 未找到苹方文件，改用随包的合成明文。文字比对仍需要 CoreText 能使用苹方。")
+    print("样本来源", "随包合成明文" if face is None else "本机字体绘制", flush=True)
     if args.out:
         args.out.mkdir(parents=True, exist_ok=False)
         test(args.out, face)

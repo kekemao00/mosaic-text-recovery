@@ -16,7 +16,7 @@ python -m unittest discover -s tests -v
 python scripts/selftest.py
 ```
 
-命令行测试会在临时目录运行，检查词典和样本的指纹、错误隔离、输出保护、缓存重算、报告转义以及盲搜与给定候选的独立性。合成回归会通过 Pillow 绘制输入，使用 CoreText 比较候选。需要检查失败样本时加 `--out` 并指定一个未占用的目录。
+命令行测试会在临时目录运行，检查词典和样本的指纹、错误隔离、输出保护、缓存重算、报告转义以及盲搜与给定候选的独立性。合成回归默认通过 Pillow 绘制输入，使用 CoreText 比较候选。与 CI 对照时运行 `python scripts/selftest.py --fixtures`。持续集成从 [12 张固定合成明文](tests/fixtures) 重建输入，消除各系统字体文件路径和版本对样本生成的影响。需要检查失败样本时加 `--out` 并指定一个未占用的目录。
 
 ## 修改路径
 

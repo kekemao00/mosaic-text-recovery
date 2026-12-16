@@ -39,3 +39,4 @@ __pycache__/
 !examples/input/weekend.png
 !examples/review.json
 !references/report.png
+!tests/fixtures/[01][0-9].png
