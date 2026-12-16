@@ -8,6 +8,7 @@ import hashlib
 import html
 import json
 import re
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -72,6 +73,9 @@ def build():
 
 
 if __name__ == "__main__":
+    # Windows 在管道中可能使用不支持中文的系统代码页。
+    if not sys.stdout.isatty():
+        sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     parser = argparse.ArgumentParser(description="将浏览器版及全部资源打包为单个离线 HTML")
     parser.add_argument("-o", "--out", type=Path, default=ROOT / "dist" / "index.html")
     args = parser.parse_args()

@@ -70,6 +70,22 @@ class CliTests(unittest.TestCase):
         self.assertFalse(cached["weather.png"]["cached"])
         self.assertTrue(cached["weekend.png"]["cached"])
 
+    def test_web_build_with_legacy_console_encoding(self):
+        page = self.work / "离线 复核.html"
+        proc = subprocess.run(
+            [sys.executable, str(ROOT / "tools/build_web.py"), "--out", str(page)],
+            env={**os.environ, "PYTHONIOENCODING": "cp1252"},
+            check=False,
+            capture_output=True,
+            encoding="utf-8",
+            timeout=90,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        data = page.read_bytes()
+        self.assertEqual(proc.stdout.strip(), f"{page} {len(data)} 字节 {hashlib.sha256(data).hexdigest()}")
+        self.assertIn(b"connect-src 'none'", data)
+        self.assertNotIn(b"@@WASM@@", data)
+
     def test_unrelated_output_is_untouched(self):
         self.out.mkdir()
         note = self.out / "保留.txt"
