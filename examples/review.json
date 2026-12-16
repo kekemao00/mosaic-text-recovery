@@ -1,0 +1,28 @@
+{
+  "files": {
+    "weather.png": {
+      "source_sha256": "9ccc1b118b47955a8174f2ee95bcbf97b358f774dc781d9b8983e3e56ecdc4d1",
+      "candidates": [
+        "今天有风明天有风",
+        "今天有雨明天有雨",
+        "今天有雪明天有雪",
+        "今天有风明天有雨"
+      ],
+      "tests": [
+        {
+          "text": "今天有风明天有风",
+          "word": "有风"
+        }
+      ]
+    },
+    "weekend.png": {
+      "source_sha256": "9f67d14d751e4a7c123ea39496dba073ab0c5e38af3234b1f2d1dafddd7ea8be",
+      "candidates": [
+        "明天一起爬山",
+        "周末一起爬山",
+        "周末一起跑步",
+        "周末一起登山"
+      ]
+    }
+  }
+}

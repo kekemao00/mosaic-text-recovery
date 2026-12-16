@@ -1,0 +1,47 @@
+name: macOS 回归测试
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.os }} · Python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            python: "3.10"
+          - os: macos-26
+            python: "3.14"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: 安装依赖
+        run: |
+          python -m pip install --only-binary=:all: -r requirements.txt
+          python -m pip check
+      - name: 检查原生引擎和命令行
+        run: |
+          xcrun clang++ -std=c++17 -fobjc-arc -Wall -Wextra -Werror -fsyntax-only scripts/engine.mm
+          python -m unittest discover -s tests -v
+      - name: 从发行包运行合成回归
+        run: |
+          sh tools/package.sh
+          cd dist
+          shasum -a 256 -c *.sha256
+          unzip -q *.zip
+          cd mosaic-text-recovery
+          python scripts/selftest.py

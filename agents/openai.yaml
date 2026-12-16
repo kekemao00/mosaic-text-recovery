@@ -1,0 +1,4 @@
+interface:
+  display_name: "马赛克文字复核"
+  short_description: "批量定位中文截图中的规则马赛克，检索候选并逐块复核差异"
+  default_prompt: "请用 $mosaic-text-recovery 分析这批截图，列出有依据的候选和仍无法辨认的位置。"
